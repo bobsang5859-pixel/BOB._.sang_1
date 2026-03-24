@@ -1,0 +1,1010 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ══════════════════════════════════════════════
+// 2.1 마스터 데이터
+// ══════════════════════════════════════════════
+
+model Department {
+  id         String       @id @default(uuid())
+  code       String       @unique
+  name       String
+  is_active  Boolean      @default(true)
+  parent_id  String?
+  parent     Department?  @relation("DeptHierarchy", fields: [parent_id], references: [id])
+  children   Department[] @relation("DeptHierarchy")
+  module_id  String?
+  deleted_at DateTime?
+  created_at DateTime     @default(now())
+  updated_at DateTime     @updatedAt
+
+  users               User[]
+  patients            Patient[]
+  ward_rooms          WardRoom[]
+  ward_requests       WardRequest[]
+  inventory_locations InventoryLocation[]
+}
+
+model User {
+  id                 String    @id @default(uuid())
+  username           String    @unique
+  password_hash      String
+  display_name       String
+  department_id      String
+  department         Department @relation(fields: [department_id], references: [id])
+  is_active          Boolean   @default(true)
+  last_login_at      DateTime?
+  last_logout_at     DateTime?
+  menu_permissions   Json?
+  direct_permissions Json?
+  refresh_token_hash String?
+  refresh_token_exp  DateTime?
+
+  roles            UserRole[]
+  ward_requests    WardRequest[]
+  approval_actions ApprovalAction[]
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  description String?
+  permissions RolePermission[]
+  users       UserRole[]
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  key         String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  role_id       String
+  permission_id String
+  role          Role       @relation(fields: [role_id], references: [id])
+  permission    Permission @relation(fields: [permission_id], references: [id])
+
+  @@id([role_id, permission_id])
+}
+
+model UserRole {
+  user_id String
+  role_id String
+  user    User @relation(fields: [user_id], references: [id])
+  role    Role @relation(fields: [role_id], references: [id])
+
+  @@id([user_id, role_id])
+}
+
+model Vendor {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  name           String
+  phone          String?
+  email          String?
+  lead_time_days Int      @default(3)
+  is_active      Boolean  @default(true)
+  deleted_at     DateTime?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  items           ItemVendorMap[]
+  price_history   PriceHistory[]
+  purchase_orders PurchaseOrder[]
+  inventory_lots  InventoryLot[]
+}
+
+enum ItemCategory {
+  MEDICAL_FIXED
+  MEDICAL_ACT
+  GENERAL_PATIENT
+  GENERAL_STAFF
+  GENERAL_MGMT
+  GENERAL_SERVICE
+  OFFICE_SUPPLY
+  OFFICE_SEMI
+  EQUIP_MEDICAL
+  EQUIP_AID
+  EQUIP_FURNITURE
+  EQUIP_APPLIANCE
+  EQUIP_IT
+  EQUIP_SAFETY
+}
+
+enum StatsBucket {
+  MEDICAL
+  GENERAL
+  OFFICE
+  DIAPER_CARE
+  FOOD
+}
+
+enum ExpenseScope {
+  PATIENT_DIRECT
+  OPS_INDIRECT
+}
+
+model Item {
+  id                     String       @id @default(uuid())
+  item_code              String       @unique
+  name                   String
+  category               ItemCategory
+  stats_bucket           StatsBucket?
+  expense_scope          ExpenseScope?
+  uom                    String       @default("EA")
+  pack_size              Int          @default(1)
+  default_vendor_id      String?
+  min_order_qty          Int          @default(1)
+  is_regular_order       Boolean      @default(true)
+  reorder_days_threshold Int          @default(7)
+  is_active              Boolean      @default(true)
+  image_url              String?
+  deleted_at             DateTime?
+  created_at             DateTime     @default(now())
+  updated_at             DateTime     @updatedAt
+
+  vendors                 ItemVendorMap[]
+  price_history           PriceHistory[]
+  inventory               Inventory[]
+  inventory_lots          InventoryLot[]
+  baselines               UsageBaseline[]
+  depletion_alerts        DepletionAlert[]
+  reorder_recommendations ReorderRecommendation[]
+  usage_anomalies         UsageAnomaly[]
+}
+
+model ItemVendorMap {
+  item_id   String
+  vendor_id String
+  priority  Int     @default(1)
+  is_active Boolean @default(true)
+  item      Item    @relation(fields: [item_id], references: [id])
+  vendor    Vendor  @relation(fields: [vendor_id], references: [id])
+
+  @@unique([item_id, vendor_id])
+}
+
+enum PriceSource {
+  PO
+  MANUAL
+  CONTRACT
+}
+
+model PriceHistory {
+  id             String      @id @default(uuid())
+  item_id        String
+  vendor_id      String
+  price          Decimal
+  currency       String      @default("KRW")
+  effective_from DateTime
+  effective_to   DateTime?
+  source         PriceSource
+  item           Item   @relation(fields: [item_id], references: [id])
+  vendor         Vendor @relation(fields: [vendor_id], references: [id])
+
+  @@unique([item_id, vendor_id, effective_from])
+}
+
+// ══════════════════════════════════════════════
+// 2.2 환자 관리
+// ══════════════════════════════════════════════
+
+enum Gender {
+  F
+  M
+  UNKNOWN
+}
+
+enum MobilityType {
+  BEDRIDDEN
+  AMBULATORY
+}
+
+enum InsuranceType {
+  HEALTH
+  HEALTH_REDUCED_SEVERE
+  HEALTH_REDUCED_RARE
+  MEDICAL_1
+  MEDICAL_2
+  WORKERS_COMP
+  AUTO_INS
+}
+
+enum PatientGroup {
+  HIGHEST
+  HIGH
+  MEDIUM
+  LOW
+  SELECT
+  UNRATED
+}
+
+enum PatientStatus {
+  ADMITTED
+  DISCHARGED
+  DECEASED
+}
+
+model Patient {
+  id                         String        @id @default(uuid())
+  patient_no                 String        @unique
+  chart_no                   String?
+  name                       String
+  department_id              String
+  department                 Department    @relation(fields: [department_id], references: [id])
+  room_no                    String?
+  bed_no                     String?
+  gender                     Gender        @default(UNKNOWN)
+  mobility_type              MobilityType?
+  insurance_type             InsuranceType?
+  patient_group              PatientGroup  @default(UNRATED)
+  specializations            Json?
+  infection_strain           String?
+  period_type                String?
+  period_phase               String?
+  diaper_state               String?
+  diaper_price               Decimal?
+  diaper_start_date          DateTime?
+  diaper_end_date            DateTime?
+  disease_code_id            String?
+  disease_code               DiseaseCode?  @relation(fields: [disease_code_id], references: [id])
+  disease_code_registered_at DateTime?
+  disease_code_expires_at    DateTime?
+  status                     PatientStatus @default(ADMITTED)
+  caregiver_type             String?
+  guardian_name              String?
+  billing_sms_phone          String?
+  created_by                 String?
+  created_at                 DateTime      @default(now())
+  updated_at                 DateTime      @updatedAt
+  deleted_at                 DateTime?
+
+  events             PatientEvent[]
+  treatments         PatientTreatment[]
+  disease_codes      PatientDiseaseCode[]
+  ward_board_entries WardRoomBoard[]
+  usages             Usage[]
+}
+
+model DiseaseCode {
+  id                    String               @id @default(uuid())
+  code                  String               @unique
+  name                  String
+  code_type             String
+  is_active             Boolean              @default(true)
+  patients              Patient[]
+  patient_registrations PatientDiseaseCode[]
+}
+
+model PatientDiseaseCode {
+  id              String      @id @default(uuid())
+  patient_id      String
+  disease_code_id String
+  registered_at   DateTime
+  expires_at      DateTime?
+  note            String?
+  is_active       Boolean     @default(true)
+  patient         Patient     @relation(fields: [patient_id], references: [id])
+  disease_code    DiseaseCode @relation(fields: [disease_code_id], references: [id])
+}
+
+model WardRoom {
+  id            String          @id @default(uuid())
+  department_id String
+  department    Department      @relation(fields: [department_id], references: [id])
+  room_no       String
+  capacity      Int             @default(1)
+  sort_order    Int             @default(0)
+  is_active     Boolean         @default(true)
+  board_entries WardRoomBoard[]
+
+  @@unique([department_id, room_no])
+}
+
+model WardRoomBoard {
+  id               String         @id @default(uuid())
+  board_date       DateTime
+  department_id    String
+  ward_room_id     String
+  ward_room        WardRoom       @relation(fields: [ward_room_id], references: [id])
+  bed_no           String
+  patient_id       String?
+  patient          Patient?       @relation(fields: [patient_id], references: [id])
+  patient_no       String?
+  chart_no         String?
+  patient_name     String?
+  gender           Gender?
+  insurance_type   InsuranceType?
+  mobility_type    MobilityType?
+  specializations  Json?
+  infection_strain String?
+  status           String?
+  is_manual        Boolean        @default(false)
+  note             String?
+
+  @@unique([board_date, department_id, ward_room_id, bed_no])
+}
+
+enum EventType {
+  ADMISSION
+  DISCHARGE
+  DEATH
+  TRANSFER
+}
+
+model PatientEvent {
+  id            String    @id @default(uuid())
+  patient_id    String
+  patient       Patient   @relation(fields: [patient_id], references: [id])
+  department_id String
+  event_type    EventType
+  event_date    DateTime
+  room_no       String?
+  bed_no        String?
+  prev_hospital String?
+  memo          String?
+  created_by    String?
+  created_at    DateTime  @default(now())
+}
+
+model PatientTreatment {
+  id                String        @id @default(uuid())
+  patient_id        String
+  patient           Patient       @relation(fields: [patient_id], references: [id])
+  treatment_type_id String
+  treatment_type    TreatmentType @relation(fields: [treatment_type_id], references: [id])
+  started_at        DateTime
+  ended_at          DateTime?
+  note              String?
+
+  @@unique([patient_id, treatment_type_id, started_at])
+}
+
+model TreatmentType {
+  id                 String               @id @default(uuid())
+  code               String               @unique
+  name               String
+  category           String?
+  is_active          Boolean              @default(true)
+  patient_treatments PatientTreatment[]
+  supply_maps        TreatmentSupplyMap[]
+}
+
+model TreatmentSupplyMap {
+  id                String        @id @default(uuid())
+  treatment_type_id String
+  treatment_type    TreatmentType @relation(fields: [treatment_type_id], references: [id])
+  item_id           String
+  qty_per_day       Decimal?
+  qty_per_week      Decimal?
+  note              String?
+
+  @@unique([treatment_type_id, item_id])
+}
+
+// ══════════════════════════════════════════════
+// 2.3 사용 기준 & 통계
+// ══════════════════════════════════════════════
+
+model UsageBaseline {
+  id               String    @id @default(uuid())
+  item_id          String
+  item             Item      @relation(fields: [item_id], references: [id])
+  department_scope String    @default("ALL")
+  period_type      String
+  qty_per_patient  Decimal
+  version          Int       @default(1)
+  effective_from   DateTime
+  effective_to     DateTime?
+
+  @@unique([item_id, department_scope, period_type, version])
+}
+
+model PatientStat {
+  id            String   @id @default(uuid())
+  department_id String
+  period_type   String
+  period_start  DateTime
+  period_end    DateTime
+  patient_count Int
+
+  @@unique([department_id, period_type, period_start])
+}
+
+model CostStatistic {
+  id             String  @id @default(uuid())
+  year_month     String
+  department_id  String
+  item_id        String
+  issued_qty     Int     @default(0)
+  issued_amount  Decimal @default(0)
+  avg_unit_price Decimal @default(0)
+  overuse_count  Int     @default(0)
+
+  @@unique([year_month, department_id, item_id])
+}
+
+// ══════════════════════════════════════════════
+// 2.4 신청/승인/발주
+// ══════════════════════════════════════════════
+
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PARTIAL_APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum RequestType {
+  CONSUMABLE_REGULAR
+  CONSUMABLE_MEDICAL
+  DIAPER
+  NIGHT_SNACK
+  ADHOC
+  EQUIPMENT
+}
+
+model WardRequest {
+  id                     String        @id @default(uuid())
+  request_no             String        @unique
+  department_id          String
+  department             Department    @relation(fields: [department_id], references: [id])
+  requester_id           String
+  requester              User          @relation(fields: [requester_id], references: [id])
+  period_type            String?
+  period_start           DateTime?
+  period_end             DateTime?
+  status                 RequestStatus @default(DRAFT)
+  request_type           RequestType
+  is_emergency           Boolean       @default(false)
+  note                   String?
+  submitted_at           DateTime?
+  equipment_request_type String?
+  equipment_unit_ids     Json?
+  attachment_urls        Json?
+  source_repair_id       String?
+
+  items            WardRequestItem[]
+  approval_actions ApprovalAction[]
+  stock_outs       StockOut[]
+  po_sources       PurchaseOrderSource[]
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+}
+
+model WardRequestItem {
+  id              String      @id @default(uuid())
+  ward_request_id String
+  ward_request    WardRequest @relation(fields: [ward_request_id], references: [id])
+  item_id         String?
+  custom_name     String?
+  custom_spec     String?
+  custom_link     String?
+  requested_qty   Int
+  baseline_qty    Decimal?
+  diff_pct        Decimal?
+  policy_flags    Json?
+  note            String?
+}
+
+model RequestSchedule {
+  id           String   @id @default(uuid())
+  request_type String
+  open_from    DateTime
+  open_to      DateTime
+  period_label String
+  note         String?
+  created_by   String?
+  created_at   DateTime @default(now())
+}
+
+enum ApprovalDecision {
+  APPROVE
+  ADJUST
+  REJECT
+}
+
+model ApprovalAction {
+  id              String           @id @default(uuid())
+  ward_request_id String
+  ward_request    WardRequest      @relation(fields: [ward_request_id], references: [id])
+  approver_id     String
+  approver        User             @relation(fields: [approver_id], references: [id])
+  action          ApprovalDecision
+  reason          String?
+  created_at      DateTime         @default(now())
+  items           ApprovalActionItem[]
+}
+
+model ApprovalActionItem {
+  id                 String         @id @default(uuid())
+  approval_action_id String
+  approval_action    ApprovalAction @relation(fields: [approval_action_id], references: [id])
+  item_id            String?
+  custom_name        String?
+  requested_qty      Int?
+  approved_qty       Int?
+  baseline_qty       Decimal?
+  diff_qty           Int?
+  diff_pct           Decimal?
+  diff_amount        Decimal?
+  policy_flags       Json?
+}
+
+enum POStatus {
+  DRAFT
+  SENT
+  PARTIAL_RECEIVED
+  CLOSED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id           String   @id @default(uuid())
+  po_no        String   @unique
+  vendor_id    String
+  vendor       Vendor   @relation(fields: [vendor_id], references: [id])
+  created_by   String
+  status       POStatus @default(DRAFT)
+  ordered_at   DateTime?
+  expected_at  DateTime?
+  pdf_path     String?
+  total_amount Decimal  @default(0)
+  note         String?
+
+  items      PurchaseOrderItem[]
+  sources    PurchaseOrderSource[]
+  receipts   GoodsReceipt[]
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model PurchaseOrderItem {
+  id                String        @id @default(uuid())
+  purchase_order_id String
+  purchase_order    PurchaseOrder @relation(fields: [purchase_order_id], references: [id])
+  item_id           String
+  ordered_qty       Int
+  unit_price        Decimal       @default(0)
+  line_amount       Decimal       @default(0)
+
+  @@unique([purchase_order_id, item_id])
+}
+
+model PurchaseOrderSource {
+  id              String        @id @default(uuid())
+  po_id           String
+  purchase_order  PurchaseOrder @relation(fields: [po_id], references: [id])
+  ward_request_id String
+  ward_request    WardRequest   @relation(fields: [ward_request_id], references: [id])
+
+  @@unique([po_id, ward_request_id])
+}
+
+// ══════════════════════════════════════════════
+// 2.5 입하/재고/불출 — FIFO
+// ══════════════════════════════════════════════
+
+enum ReceiptStatus {
+  PENDING
+  CONFIRMED
+  DIFF_CONFIRMED
+  REVERSED
+  POSTED
+}
+
+model GoodsReceipt {
+  id                String         @id @default(uuid())
+  gr_no             String         @unique
+  purchase_order_id String?
+  purchase_order    PurchaseOrder? @relation(fields: [purchase_order_id], references: [id])
+  received_by       String
+  received_at       DateTime
+  status            ReceiptStatus  @default(PENDING)
+  note              String?
+  confirmed_at      DateTime?
+  confirmed_by      String?
+  diff_count        Int            @default(0)
+
+  items      StockInItem[]
+  lots       InventoryLot[]
+  follow_ups PendingReceiptFollowUp[]
+  created_at DateTime @default(now())
+}
+
+model StockInItem {
+  id               String       @id @default(uuid())
+  goods_receipt_id String
+  goods_receipt    GoodsReceipt @relation(fields: [goods_receipt_id], references: [id])
+  item_id          String
+  received_qty     Int
+  expected_qty     Int          @default(0)
+  confirmed_qty    Int?
+  diff_qty         Int?
+  diff_note        String?
+  confirmed_at     DateTime?
+  confirmed_by     String?
+  unit_price       Decimal      @default(0)
+  location_id      String?
+  lot              InventoryLot?
+
+  @@unique([goods_receipt_id, item_id])
+}
+
+model InventoryLot {
+  id               String        @id @default(uuid())
+  stock_in_item_id String?       @unique
+  stock_in_item    StockInItem?  @relation(fields: [stock_in_item_id], references: [id])
+  goods_receipt_id String?
+  goods_receipt    GoodsReceipt? @relation(fields: [goods_receipt_id], references: [id])
+  item_id          String
+  item             Item          @relation(fields: [item_id], references: [id])
+  location_id      String?
+  vendor_id        String?
+  vendor           Vendor?       @relation(fields: [vendor_id], references: [id])
+  received_at      DateTime
+  unit_cost        Decimal       @default(0)
+  received_qty     Int
+  remaining_qty    Int
+
+  allocations StockOutLotAllocation[]
+  created_at  DateTime @default(now())
+}
+
+model Inventory {
+  id            String   @id @default(uuid())
+  item_id       String
+  item          Item     @relation(fields: [item_id], references: [id])
+  location_id   String
+  on_hand_qty   Int      @default(0)
+  avg_unit_cost Decimal  @default(0)
+  updated_at    DateTime @updatedAt
+
+  @@unique([item_id, location_id])
+}
+
+model InventoryLocation {
+  id            String      @id @default(uuid())
+  code          String      @unique
+  name          String
+  department_id String?
+  department    Department? @relation(fields: [department_id], references: [id])
+  is_active     Boolean     @default(true)
+}
+
+enum StockOutStatus {
+  RECEIPT_PENDING
+  RECEIPT_CONFIRMED
+  RECEIPT_DIFF
+  REVERSED
+  POSTED
+}
+
+model StockOut {
+  id                   String         @id @default(uuid())
+  so_no                String         @unique
+  department_id        String
+  ward_request_id      String?
+  ward_request         WardRequest?   @relation(fields: [ward_request_id], references: [id])
+  issued_by            String
+  issued_at            DateTime
+  status               StockOutStatus @default(RECEIPT_PENDING)
+  note                 String?
+  receipt_confirmed_at DateTime?
+  receipt_confirmed_by String?
+  receipt_diff_count   Int            @default(0)
+
+  items           StockOutItem[]
+  lot_allocations StockOutLotAllocation[]
+  follow_ups      StockOutFollowUp[]
+  created_at      DateTime @default(now())
+}
+
+model StockOutItem {
+  id                   String    @id @default(uuid())
+  stock_out_id         String
+  stock_out            StockOut  @relation(fields: [stock_out_id], references: [id])
+  item_id              String
+  issued_qty           Int
+  location_id          String?
+  received_qty         Int?
+  receipt_note         String?
+  receipt_confirmed_at DateTime?
+  receipt_confirmed_by String?
+
+  @@unique([stock_out_id, item_id])
+}
+
+model StockOutLotAllocation {
+  id                String        @id @default(uuid())
+  stock_out_id      String
+  stock_out         StockOut      @relation(fields: [stock_out_id], references: [id])
+  stock_out_item_id String?
+  inventory_lot_id  String?
+  inventory_lot     InventoryLot? @relation(fields: [inventory_lot_id], references: [id])
+  issued_qty        Int
+  unit_cost         Decimal       @default(0)
+  line_amount       Decimal       @default(0)
+}
+
+model StockOutFollowUp {
+  id            String    @id @default(uuid())
+  stock_out_id  String
+  stock_out     StockOut  @relation(fields: [stock_out_id], references: [id])
+  department_id String
+  item_id       String
+  action_type   String
+  diff_qty      Int
+  status        String    @default("OPEN")
+  note          String?
+  created_by    String?
+  resolved_at   DateTime?
+  resolved_by   String?
+  created_at    DateTime  @default(now())
+}
+
+model PendingReceiptFollowUp {
+  id                String       @id @default(uuid())
+  goods_receipt_id  String
+  goods_receipt     GoodsReceipt @relation(fields: [goods_receipt_id], references: [id])
+  purchase_order_id String?
+  vendor_id         String?
+  item_id           String
+  missing_qty       Int
+  status            String       @default("OPEN")
+  note              String?
+  resolved_at       DateTime?
+  resolved_by       String?
+  created_at        DateTime     @default(now())
+}
+
+// ══════════════════════════════════════════════
+// 2.6 비품
+// ══════════════════════════════════════════════
+
+enum EquipmentStatus {
+  ACTIVE
+  IN_REPAIR
+  DISPOSED
+}
+
+model EquipmentUnit {
+  id            String          @id @default(uuid())
+  serial_no     String          @unique
+  item_id       String
+  department_id String
+  stock_out_id  String?
+  location      String?
+  is_primary    Boolean         @default(false)
+  status        EquipmentStatus @default(ACTIVE)
+  notes         String?
+  repairs       EquipmentRepair[]
+  created_at    DateTime        @default(now())
+  updated_at    DateTime        @updatedAt
+}
+
+model EquipmentRepair {
+  id                       String        @id @default(uuid())
+  equipment_unit_id        String
+  equipment_unit           EquipmentUnit @relation(fields: [equipment_unit_id], references: [id])
+  requesting_dept_id       String
+  description              String
+  attachment_urls          Json?
+  status                   String        @default("PENDING")
+  result_note              String?
+  disposal_ward_request_id String?
+  created_at               DateTime      @default(now())
+  updated_at               DateTime      @updatedAt
+}
+
+// ══════════════════════════════════════════════
+// 2.7 규칙 기반 알림
+// ══════════════════════════════════════════════
+
+model DepletionAlert {
+  id                       String   @id @default(uuid())
+  item_id                  String
+  item                     Item     @relation(fields: [item_id], references: [id])
+  location_id              String?
+  current_qty              Int
+  daily_usage_avg          Decimal
+  predicted_depletion_date DateTime
+  days_remaining           Int
+  confidence               String   @default("RULE")
+  source                   String   @default("RULE")
+  is_active                Boolean  @default(true)
+  created_at               DateTime @default(now())
+
+  @@index([item_id, created_at])
+  @@index([days_remaining])
+}
+
+enum RecommendationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model ReorderRecommendation {
+  id                String               @id @default(uuid())
+  item_id           String
+  item              Item                 @relation(fields: [item_id], references: [id])
+  recommended_qty   Int
+  recommended_date  DateTime
+  estimated_cost    Decimal
+  reason            String
+  urgency           String               @default("NORMAL")
+  safety_stock_qty  Int
+  reorder_point     Int
+  lead_time_days    Int
+  avg_daily_usage   Decimal
+  status            RecommendationStatus @default(PENDING)
+  decided_by        String?
+  decided_at        DateTime?
+  source            String               @default("RULE")
+  created_at        DateTime             @default(now())
+
+  @@index([status, created_at])
+}
+
+model UsageAnomaly {
+  id            String    @id @default(uuid())
+  item_id       String
+  item          Item      @relation(fields: [item_id], references: [id])
+  department_id String
+  anomaly_type  String
+  expected_usage Decimal
+  actual_usage  Decimal
+  deviation_pct Decimal
+  description   String
+  severity      String    @default("MEDIUM")
+  detected_at   DateTime
+  resolved      Boolean   @default(false)
+  resolved_by   String?
+  resolved_at   DateTime?
+  resolve_note  String?
+  source        String    @default("RULE")
+  created_at    DateTime  @default(now())
+
+  @@index([department_id, detected_at])
+  @@index([resolved, created_at])
+}
+
+// ══════════════════════════════════════════════
+// 2.8 ML용 피처 스냅샷
+// ══════════════════════════════════════════════
+
+model AiFeatureSnapshot {
+  id                    String   @id @default(uuid())
+  item_id               String
+  snapshot_date         DateTime
+  usage_7d              Decimal  @default(0)
+  usage_14d             Decimal  @default(0)
+  usage_30d             Decimal  @default(0)
+  usage_90d             Decimal  @default(0)
+  trend_slope           Decimal  @default(0)
+  seasonality           Decimal  @default(0)
+  patient_count         Int      @default(0)
+  weekday               Int      @default(0)
+  month                 Int      @default(1)
+  is_holiday            Boolean  @default(false)
+  current_stock         Int      @default(0)
+  days_since_last_order Int?
+  avg_lead_time         Decimal?
+
+  @@unique([item_id, snapshot_date])
+  @@index([snapshot_date])
+}
+
+// ══════════════════════════════════════════════
+// 2.9 사용/대여
+// ══════════════════════════════════════════════
+
+model Usage {
+  id            String   @id @default(uuid())
+  item_id       String
+  department_id String
+  patient_id    String?
+  patient       Patient? @relation(fields: [patient_id], references: [id])
+  qty           Int
+  reason        String?
+  used_by       String
+  used_at       DateTime
+  location_id   String?
+  created_at    DateTime @default(now())
+}
+
+model Loan {
+  id           String    @id @default(uuid())
+  item_id      String
+  from_dept_id String
+  to_dept_id   String
+  qty          Int
+  loaned_by    String
+  loaned_at    DateTime
+  returned_at  DateTime?
+  returned_qty Int?
+  status       String    @default("ACTIVE")
+  note         String?
+  created_at   DateTime  @default(now())
+}
+
+// ══════════════════════════════════════════════
+// 2.10 시스템
+// ══════════════════════════════════════════════
+
+model AuditLog {
+  id                  String   @id @default(uuid())
+  occurred_at         DateTime @default(now())
+  actor_user_id       String?
+  actor_role_snapshot String?
+  action              String
+  entity_type         String
+  entity_id           String
+  before_json         Json?
+  after_json          Json?
+  reason              String?
+  ip                  String?
+
+  @@index([entity_type, entity_id])
+  @@index([occurred_at])
+  @@index([actor_user_id, occurred_at])
+}
+
+model AppSetting {
+  id          String  @id @default(uuid())
+  key         String  @unique
+  value       String
+  description String?
+}
+
+model BackupRecord {
+  id                   String    @id @default(uuid())
+  created_at           DateTime  @default(now())
+  file_path            String
+  file_size            BigInt?
+  note                 String?
+  last_restore_test_at DateTime?
+  restore_test_result  String?
+}
+
+model DeptCalendarEvent {
+  id              String   @id @default(uuid())
+  department_id   String
+  title           String
+  event_date      DateTime
+  end_date        DateTime?
+  color           String?
+  event_type      String   @default("TASK")
+  visibility      String   @default("DEPARTMENT")
+  shared_user_ids Json?
+  start_time      String?
+  end_time        String?
+  created_by      String?
+  created_at      DateTime @default(now())
+}
+
+model IncinerationEntry {
+  id            String   @id @default(uuid())
+  entry_date    DateTime
+  department_id String
+  weight_kg     Decimal
+  note          String?
+  created_by    String?
+  created_at    DateTime @default(now())
+
+  @@unique([entry_date, department_id])
+}

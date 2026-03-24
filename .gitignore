@@ -1,0 +1,27 @@
+node_modules/
+dist/
+.env
+*.log
+uploads/
+backups/
+
+# Prisma
+prisma/*.db
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+packages/client/dist/
+packages/server/dist/
+
+# Logs
+logs/
+
+# Test
+coverage/

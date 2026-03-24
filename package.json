@@ -1,0 +1,37 @@
+{
+  "name": "hospital-supply-v1.5",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Hospital Supply Management System v1.5",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm -w packages/server run dev",
+    "dev:client": "npm -w packages/client run dev",
+    "build": "npm -w packages/server run build && npm -w packages/client run build",
+    "build:server": "npm -w packages/server run build",
+    "build:client": "npm -w packages/client run build",
+    "test": "npm -w packages/server run test && npm -w packages/client run test",
+    "test:server": "npm -w packages/server run test",
+    "test:client": "npm -w packages/client run test",
+    "db:migrate": "npx prisma migrate deploy",
+    "db:seed": "npx prisma db seed",
+    "db:studio": "npx prisma studio",
+    "lint": "npm -w packages/server run lint && npm -w packages/client run lint"
+  },
+  "workspaces": [
+    "packages/server",
+    "packages/client"
+  ],
+  "prisma": {
+    "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "prisma": "^5.22.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0"
+  }
+}

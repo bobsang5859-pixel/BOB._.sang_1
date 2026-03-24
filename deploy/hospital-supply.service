@@ -1,0 +1,20 @@
+[Unit]
+Description=Hospital Supply Management System v1.5
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=hospital
+Group=hospital
+WorkingDirectory=/opt/hospital-supply
+ExecStart=/usr/bin/node packages/server/dist/index.js
+Restart=on-failure
+RestartSec=10
+StandardOutput=syslog
+StandardError=syslog
+SyslogIdentifier=hospital-supply
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/hospital-supply/.env
+
+[Install]
+WantedBy=multi-user.target
